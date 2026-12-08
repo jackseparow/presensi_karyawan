@@ -37,21 +37,40 @@ const el = {
   selfieMeta: null,
   btnClockIn: null,
   btnClockOut: null,
+  btnSubmit: null,
   globalStatus: null,
 };
 
 function bindElements() {
   el.employeeSelect = resolveElement(["employeeSelect", "employee_select", "karyawanSelect"]);
   el.employeeInfo = resolveElement(["employeeInfo", "employee_info", "karyawanInfo"]);
-  el.todayStatusBox = resolveElement(["todayStatusBox", "today_status", "statusHariIni"]);
-  el.btnCheckGps = resolveElement(["btnCheckGps", "checkGpsBtn", "btnGps", "cekGpsBtn"]);
-  el.gpsStatusBox = resolveElement(["gpsStatusBox", "gps_status", "gpsStatus", "statusGps"]);
+  el.todayStatusBox = resolveElement([
+    "todayStatusBox",
+    "todaySummary",
+    "today_status",
+    "statusHariIni",
+  ]);
+  el.btnCheckGps = resolveElement(["checkGpsBtn", "btnCheckGps", "btnGps", "cekGpsBtn"]);
+  el.gpsStatusBox = resolveElement([
+    "gpsInfo",
+    "gpsStatusBox",
+    "gps_status",
+    "gpsStatus",
+    "statusGps",
+  ]);
   el.selfieInput = resolveElement(["selfieInput", "selfie_input", "cameraInput", "fotoInput"]);
   el.selfiePreview = resolveElement(["selfiePreview", "selfie_preview", "previewFoto"]);
   el.selfieMeta = resolveElement(["selfieMeta", "selfie_meta", "fotoMeta"]);
   el.btnClockIn = resolveElement(["btnClockIn", "clockInBtn", "btnMasuk", "absenMasukBtn"]);
   el.btnClockOut = resolveElement(["btnClockOut", "clockOutBtn", "btnPulang", "absenPulangBtn"]);
-  el.globalStatus = resolveElement(["globalStatus", "global_status", "statusBox", "statusMessage"]);
+  el.btnSubmit = resolveElement(["submitBtn", "btnSubmit"]);
+  el.globalStatus = resolveElement([
+    "resultMessage",
+    "globalStatus",
+    "global_status",
+    "statusBox",
+    "statusMessage",
+  ]);
 }
 
 function setGlobalStatus(message, type = "info") {
@@ -137,26 +156,39 @@ function getOfficeConfigForEmployee(emp) {
   };
 }
 
+function getNextAttendanceAction() {
+  const alreadyClockedIn = Boolean(todayAttendanceRow?.clock_in_at);
+  const alreadyClockedOut = Boolean(todayAttendanceRow?.clock_out_at);
+
+  if (!alreadyClockedIn) return "clock_in";
+  if (!alreadyClockedOut) return "clock_out";
+  return "completed";
+}
+
 function updateActionButtons() {
   bindElements();
   const emp = getSelectedEmployee();
   const hasEmp = Boolean(emp);
   const hasGps = Boolean(currentGps);
   const hasSelfie = Boolean(compressedSelfieBlob);
-  const alreadyClockedIn = Boolean(todayAttendanceRow?.clock_in_at);
-  const alreadyClockedOut = Boolean(todayAttendanceRow?.clock_out_at);
+  const nextAction = getNextAttendanceAction();
 
   if (el.btnClockIn) {
-    el.btnClockIn.disabled = !(hasEmp && hasGps && hasSelfie && !alreadyClockedIn);
+    el.btnClockIn.disabled = !(hasEmp && hasGps && hasSelfie && nextAction === "clock_in");
   }
   if (el.btnClockOut) {
-    el.btnClockOut.disabled = !(
-      hasEmp &&
-      hasGps &&
-      hasSelfie &&
-      alreadyClockedIn &&
-      !alreadyClockedOut
-    );
+    el.btnClockOut.disabled = !(hasEmp && hasGps && hasSelfie && nextAction === "clock_out");
+  }
+  if (el.btnSubmit) {
+    const canSubmit = hasEmp && hasGps && hasSelfie && nextAction !== "completed";
+    el.btnSubmit.disabled = !canSubmit;
+    if (nextAction === "clock_in") {
+      el.btnSubmit.textContent = "Kirim Absen Masuk";
+    } else if (nextAction === "clock_out") {
+      el.btnSubmit.textContent = "Kirim Absen Pulang";
+    } else {
+      el.btnSubmit.textContent = "Presensi Hari Ini Lengkap";
+    }
   }
 }
 
@@ -194,10 +226,7 @@ async function loadEmployees() {
     }
 
     await onEmployeeChange();
-    setGlobalStatus(
-      `Berhasil memuat ${employeesMap.size} karyawan aktif.`,
-      "success"
-    );
+    setGlobalStatus(`Berhasil memuat ${employeesMap.size} karyawan aktif.`, "success");
   } catch (err) {
     console.error("loadEmployees error:", err);
     setGlobalStatus(`Gagal memuat karyawan: ${err.message}`, "error");
@@ -476,5 +505,148 @@ async function handleClockIn() {
 
   const nowIso = new Date().toISOString();
   const todayStr = getTodayDateString();
+  const statusIn = currentGps.radius_status === "valid" ? "hadir" : "luar_radius";
 
-  if (el
+  try {
+    setGlobalStatus("Mengunggah foto selfie absen masuk...", "info");
+    const selfiePath = await uploadSelfieToStorage(emp, "in");
+
+    setGlobalStatus("Menyimpan catatan absen masuk...", "info");
+    const payload = {
+      employee_id: emp.id,
+      work_date: todayStr,
+      clock_in_at: nowIso,
+      status_in: statusIn,
+      clock_in_lat: currentGps.lat,
+      clock_in_lng: currentGps.lng,
+      clock_in_accuracy: currentGps.accuracy,
+      clock_in_distance_m: currentGps.distance_meters,
+      clock_in_selfie_path: selfiePath,
+    };
+
+    const { data, error } = await supabaseClient
+      .from("attendance_logs")
+      .insert(payload)
+      .select("*")
+      .single();
+
+    if (error) throw error;
+
+    todayAttendanceRow = data;
+    resetSelfieInputAfterSubmit();
+    await loadTodayAttendance(emp);
+    updateActionButtons();
+    setGlobalStatus(`Absen masuk berhasil dicatat pukul ${formatTimeIndonesian(nowIso)}.`, "success");
+  } catch (err) {
+    console.error("handleClockIn error:", err);
+    setGlobalStatus(`Gagal absen masuk: ${err.message || JSON.stringify(err)}`, "error");
+  }
+}
+
+async function handleClockOut() {
+  bindElements();
+  const emp = getSelectedEmployee();
+  if (!emp || !currentGps || !compressedSelfieBlob || !todayAttendanceRow?.id) {
+    setGlobalStatus(
+      "Lengkapi pilihan karyawan, cek GPS, dan foto selfie sebelum Absen Pulang.",
+      "warning"
+    );
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const statusOut = currentGps.radius_status === "valid" ? "pulang" : "luar_radius";
+
+  try {
+    setGlobalStatus("Mengunggah foto selfie absen pulang...", "info");
+    const selfiePath = await uploadSelfieToStorage(emp, "out");
+
+    setGlobalStatus("Menyimpan catatan absen pulang...", "info");
+    const payload = {
+      clock_out_at: nowIso,
+      status_out: statusOut,
+      clock_out_lat: currentGps.lat,
+      clock_out_lng: currentGps.lng,
+      clock_out_accuracy: currentGps.accuracy,
+      clock_out_distance_m: currentGps.distance_meters,
+      clock_out_selfie_path: selfiePath,
+    };
+
+    const { data, error } = await supabaseClient
+      .from("attendance_logs")
+      .update(payload)
+      .eq("id", todayAttendanceRow.id)
+      .select("*")
+      .single();
+
+    if (error) throw error;
+
+    todayAttendanceRow = data;
+    resetSelfieInputAfterSubmit();
+    await loadTodayAttendance(emp);
+    updateActionButtons();
+    setGlobalStatus(`Absen pulang berhasil dicatat pukul ${formatTimeIndonesian(nowIso)}.`, "success");
+  } catch (err) {
+    console.error("handleClockOut error:", err);
+    setGlobalStatus(`Gagal absen pulang: ${err.message || JSON.stringify(err)}`, "error");
+  }
+}
+
+async function handleSubmitAttendance() {
+  const nextAction = getNextAttendanceAction();
+  if (nextAction === "clock_in") {
+    await handleClockIn();
+  } else if (nextAction === "clock_out") {
+    await handleClockOut();
+  } else {
+    setGlobalStatus("Presensi masuk dan pulang hari ini sudah tercatat.", "info");
+  }
+}
+
+function attachListeners() {
+  bindElements();
+  if (listenersAttached) return;
+
+  if (el.employeeSelect) {
+    el.employeeSelect.addEventListener("change", onEmployeeChange);
+  }
+  if (el.btnCheckGps) {
+    el.btnCheckGps.addEventListener("click", handleCheckGps);
+  }
+  if (el.selfieInput) {
+    el.selfieInput.addEventListener("change", handleSelfieChange);
+  }
+  if (el.btnClockIn) {
+    el.btnClockIn.addEventListener("click", handleClockIn);
+  }
+  if (el.btnClockOut) {
+    el.btnClockOut.addEventListener("click", handleClockOut);
+  }
+  if (el.btnSubmit) {
+    el.btnSubmit.addEventListener("click", handleSubmitAttendance);
+  }
+
+  listenersAttached = true;
+}
+
+function initSupabaseClient() {
+  if (!window.supabase || typeof window.supabase.createClient !== "function") {
+    setGlobalStatus("SDK Supabase tidak termuat. Periksa koneksi atau tag <script>.", "error");
+    return false;
+  }
+  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  return true;
+}
+
+async function initApp() {
+  bindElements();
+  attachListeners();
+  updateActionButtons();
+
+  if (!initSupabaseClient()) return;
+  await loadEmployees();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initApp();
+});
