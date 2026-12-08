@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Presensi Karyawan</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 520px;
+      margin: 24px auto;
+      padding: 0 16px;
+      background: #f6f7f9;
+      color: #1f2937;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 22px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-top: 14px;
+      margin-bottom: 6px;
+    }
+    select, input[type="file"], button {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 15px;
+      box-sizing: border-box;
+    }
+    button {
+      margin-top: 16px;
+      background: #0f766e;
+      color: #ffffff;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #334155;
+      margin-top: 10px;
+    }
+    button:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+    .box {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .ok { color: #15803d; font-weight: 600; }
+    .warn { color: #b91c1c; font-weight: 600; }
+    img.preview {
+      margin-top: 10px;
+      width: 100%;
+      max-height: 240px;
+      object-fit: cover;
+      border-radius: 8px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Presensi Karyawan</h1>
+
+    <label for="employeeSelect">Nama Karyawan</label>
+    <select id="employeeSelect">
+      <option value="">Memuat daftar karyawan...</option>
+    </select>
+
+    <div id="todaySummary" class="box">Pilih nama karyawan untuk melihat status hari ini.</div>
+
+    <button type="button" id="checkGpsBtn" class="secondary">Cek Lokasi GPS (Radius 10 m)</button>
+    <div id="gpsInfo" class="box">Lokasi belum dicek.</div>
+
+    <label for="selfieInput">Foto Selfie</label>
+    <input type="file" id="selfieInput" accept="image/*" capture="user" />
+    <img id="selfiePreview" class="preview" alt="Pratinjau selfie" />
+
+    <button type="button" id="submitBtn" disabled>Kirim Presensi</button>
+    <div id="resultMessage" class="box">Siap digunakan.</div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
