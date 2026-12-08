@@ -505,7 +505,7 @@ async function handleClockIn() {
 
   const nowIso = new Date().toISOString();
   const todayStr = getTodayDateString();
-  const statusIn = currentGps.radius_status === "valid" ? "hadir" : "luar_radius";
+  const statusIn = currentGps.radius_status;
 
   try {
     setGlobalStatus("Mengunggah foto selfie absen masuk...", "info");
@@ -555,7 +555,7 @@ async function handleClockOut() {
   }
 
   const nowIso = new Date().toISOString();
-  const statusOut = currentGps.radius_status === "valid" ? "pulang" : "luar_radius";
+  const statusOut = currentGps.radius_status;
 
   try {
     setGlobalStatus("Mengunggah foto selfie absen pulang...", "info");
