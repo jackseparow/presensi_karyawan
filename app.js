@@ -16,20 +16,43 @@ let currentGps = null;
 let compressedSelfieBlob = null;
 let compressedSelfiePreviewUrl = null;
 let todayAttendanceRow = null;
+let listenersAttached = false;
+
+function resolveElement(ids) {
+  for (const id of ids) {
+    const found = document.getElementById(id);
+    if (found) return found;
+  }
+  return null;
+}
 
 const el = {
-  employeeSelect: document.getElementById("employeeSelect"),
-  employeeInfo: document.getElementById("employeeInfo"),
-  todayStatusBox: document.getElementById("todayStatusBox"),
-  btnCheckGps: document.getElementById("btnCheckGps"),
-  gpsStatusBox: document.getElementById("gpsStatusBox"),
-  selfieInput: document.getElementById("selfieInput"),
-  selfiePreview: document.getElementById("selfiePreview"),
-  selfieMeta: document.getElementById("selfieMeta"),
-  btnClockIn: document.getElementById("btnClockIn"),
-  btnClockOut: document.getElementById("btnClockOut"),
-  globalStatus: document.getElementById("globalStatus"),
+  employeeSelect: null,
+  employeeInfo: null,
+  todayStatusBox: null,
+  btnCheckGps: null,
+  gpsStatusBox: null,
+  selfieInput: null,
+  selfiePreview: null,
+  selfieMeta: null,
+  btnClockIn: null,
+  btnClockOut: null,
+  globalStatus: null,
 };
+
+function bindElements() {
+  el.employeeSelect = resolveElement(["employeeSelect", "employee_select", "karyawanSelect"]);
+  el.employeeInfo = resolveElement(["employeeInfo", "employee_info", "karyawanInfo"]);
+  el.todayStatusBox = resolveElement(["todayStatusBox", "today_status", "statusHariIni"]);
+  el.btnCheckGps = resolveElement(["btnCheckGps", "checkGpsBtn", "btnGps", "cekGpsBtn"]);
+  el.gpsStatusBox = resolveElement(["gpsStatusBox", "gps_status", "gpsStatus", "statusGps"]);
+  el.selfieInput = resolveElement(["selfieInput", "selfie_input", "cameraInput", "fotoInput"]);
+  el.selfiePreview = resolveElement(["selfiePreview", "selfie_preview", "previewFoto"]);
+  el.selfieMeta = resolveElement(["selfieMeta", "selfie_meta", "fotoMeta"]);
+  el.btnClockIn = resolveElement(["btnClockIn", "clockInBtn", "btnMasuk", "absenMasukBtn"]);
+  el.btnClockOut = resolveElement(["btnClockOut", "clockOutBtn", "btnPulang", "absenPulangBtn"]);
+  el.globalStatus = resolveElement(["globalStatus", "global_status", "statusBox", "statusMessage"]);
+}
 
 function setGlobalStatus(message, type = "info") {
   if (!el.globalStatus) return;
@@ -44,7 +67,10 @@ function setTodayStatus(message, type = "info") {
 }
 
 function setGpsStatus(message, type = "info") {
-  if (!el.gpsStatusBox) return;
+  if (!el.gpsStatusBox) {
+    setGlobalStatus(message, type);
+    return;
+  }
   el.gpsStatusBox.textContent = message;
   el.gpsStatusBox.dataset.statusType = type;
 }
@@ -130,6 +156,7 @@ function updateActionButtons() {
 }
 
 async function loadEmployees() {
+  if (!supabaseClient) return;
   setGlobalStatus("Memuat daftar karyawan...", "info");
   try {
     const { data, error } = await supabaseClient
@@ -197,6 +224,7 @@ async function onEmployeeChange() {
 }
 
 async function loadTodayAttendance(emp) {
+  if (!supabaseClient) return;
   const todayStr = getTodayDateString();
   setTodayStatus(`Memeriksa status presensi tanggal ${todayStr}...`, "info");
 
@@ -235,7 +263,7 @@ async function loadTodayAttendance(emp) {
 }
 
 function evaluateGpsAgainstOffice(gpsData, emp) {
-  const office = getOfficeConfigForEmployee(emp);
+  const office = getOfficeConfigForEmployee(emp || getSelectedEmployee());
   const distanceMeters = haversineMeters(
     gpsData.lat,
     gpsData.lng,
@@ -259,9 +287,10 @@ function evaluateGpsAgainstOffice(gpsData, emp) {
 }
 
 function handleCheckGps() {
-  const emp = getSelectedEmployee();
-  if (!emp) {
-    setGpsStatus("Pilih nama karyawan terlebih dahulu sebelum cek GPS.", "warning");
+  bindElements();
+
+  if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+    setGpsStatus("Akses GPS membutuhkan koneksi HTTPS yang aman.", "error");
     return;
   }
 
@@ -270,7 +299,13 @@ function handleCheckGps() {
     return;
   }
 
-  setGpsStatus("Mengambil koordinat GPS...", "info");
+  const emp = getSelectedEmployee();
+  if (!emp && employeesMap.size > 0) {
+    setGpsStatus("Pilih nama karyawan terlebih dahulu sebelum cek GPS.", "warning");
+    return;
+  }
+
+  setGpsStatus("Meminta izin & mengambil koordinat GPS...", "info");
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
@@ -287,7 +322,15 @@ function handleCheckGps() {
     },
     (err) => {
       console.error("GPS error:", err);
-      setGpsStatus(`Gagal mengambil lokasi GPS: ${err.message}`, "error");
+      const reason =
+        err.code === 1
+          ? "Izin lokasi ditolak di browser atau perangkat."
+          : err.code === 2
+          ? "Lokasi tidak tersedia saat ini."
+          : err.code === 3
+          ? "Waktu tunggu GPS habis (timeout). Coba lagi."
+          : err.message;
+      setGpsStatus(`Gagal mengambil lokasi GPS: ${reason}`, "error");
       updateActionButtons();
     },
     {
@@ -514,7 +557,21 @@ async function handleClockOut() {
   }
 }
 
+function attachListenersOnce() {
+  if (listenersAttached) return;
+  listenersAttached = true;
+
+  el.employeeSelect?.addEventListener("change", onEmployeeChange);
+  el.btnCheckGps?.addEventListener("click", handleCheckGps);
+  el.selfieInput?.addEventListener("change", handleSelfieChange);
+  el.btnClockIn?.addEventListener("click", handleClockIn);
+  el.btnClockOut?.addEventListener("click", handleClockOut);
+}
+
 function initApp() {
+  bindElements();
+  attachListenersOnce();
+
   if (!window.supabase || typeof window.supabase.createClient !== "function") {
     setGlobalStatus(
       "SDK Supabase tidak termuat. Pastikan script @supabase/supabase-js dimuat sebelum app.js.",
@@ -524,15 +581,12 @@ function initApp() {
   }
 
   supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-  el.employeeSelect?.addEventListener("change", onEmployeeChange);
-  el.btnCheckGps?.addEventListener("click", handleCheckGps);
-  el.selfieInput?.addEventListener("change", handleSelfieChange);
-  el.btnClockIn?.addEventListener("click", handleClockIn);
-  el.btnClockOut?.addEventListener("click", handleClockOut);
-
   updateActionButtons();
   loadEmployees();
 }
 
-document.addEventListener("DOMContentLoaded", initApp);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initApp);
+} else {
+  initApp();
+}
