@@ -1,4 +1,4 @@
-const SUPABASE_URL = "https://mnazsfktwborbbjvmpwu.supabase.co/rest/v1/";
+const SUPABASE_URL = "https://mnazsfktwborbbjvmpwu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_bzXyXcyOcJ2jGESFSXF0tg_EDb681iy";
 const BUCKET_NAME = "selfie-attendance";
 const STORAGE_KEY_LAST_EMP = "presensi_last_employee_id";
