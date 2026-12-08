@@ -55,18 +55,21 @@ function bindElements() {
 }
 
 function setGlobalStatus(message, type = "info") {
+  bindElements();
   if (!el.globalStatus) return;
   el.globalStatus.textContent = message;
   el.globalStatus.dataset.statusType = type;
 }
 
 function setTodayStatus(message, type = "info") {
+  bindElements();
   if (!el.todayStatusBox) return;
   el.todayStatusBox.textContent = message;
   el.todayStatusBox.dataset.statusType = type;
 }
 
 function setGpsStatus(message, type = "info") {
+  bindElements();
   if (!el.gpsStatusBox) {
     setGlobalStatus(message, type);
     return;
@@ -110,6 +113,7 @@ function haversineMeters(lat1, lng1, lat2, lng2) {
 }
 
 function getSelectedEmployee() {
+  bindElements();
   const empId = el.employeeSelect?.value;
   if (!empId) return null;
   return employeesMap.get(String(empId)) || null;
@@ -134,6 +138,7 @@ function getOfficeConfigForEmployee(emp) {
 }
 
 function updateActionButtons() {
+  bindElements();
   const emp = getSelectedEmployee();
   const hasEmp = Boolean(emp);
   const hasGps = Boolean(currentGps);
@@ -157,6 +162,7 @@ function updateActionButtons() {
 
 async function loadEmployees() {
   if (!supabaseClient) return;
+  bindElements();
   setGlobalStatus("Memuat daftar karyawan...", "info");
   try {
     const { data, error } = await supabaseClient
@@ -199,6 +205,7 @@ async function loadEmployees() {
 }
 
 async function onEmployeeChange() {
+  bindElements();
   const emp = getSelectedEmployee();
   todayAttendanceRow = null;
 
@@ -233,7 +240,7 @@ async function loadTodayAttendance(emp) {
       .from("attendance_logs")
       .select("*")
       .eq("employee_id", emp.id)
-      .eq("attendance_date", todayStr)
+      .eq("work_date", todayStr)
       .maybeSingle();
 
     if (error) throw error;
@@ -247,18 +254,21 @@ async function loadTodayAttendance(emp) {
       );
     } else if (todayAttendanceRow.clock_in_at && !todayAttendanceRow.clock_out_at) {
       setTodayStatus(
-        `Tanggal ${todayStr}: Sudah Absen Masuk pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (Status: ${todayAttendanceRow.clock_in_radius_status || "-"}). Belum Absen Pulang.`,
+        `Tanggal ${todayStr}: Sudah Absen Masuk pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (Status: ${todayAttendanceRow.status_in || "-"}). Belum Absen Pulang.`,
         "success"
       );
     } else {
       setTodayStatus(
-        `Tanggal ${todayStr}: Lengkap — Masuk pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.clock_in_radius_status || "-"}) | Pulang pukul ${formatTimeIndonesian(todayAttendanceRow.clock_out_at)} (${todayAttendanceRow.clock_out_radius_status || "-"}).`,
+        `Tanggal ${todayStr}: Lengkap — Masuk pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.status_in || "-"}) | Pulang pukul ${formatTimeIndonesian(todayAttendanceRow.clock_out_at)} (${todayAttendanceRow.status_out || "-"}).`,
         "success"
       );
     }
   } catch (err) {
     console.error("loadTodayAttendance error:", err);
-    setTodayStatus(`Gagal memeriksa status hari ini: ${err.message}`, "error");
+    setTodayStatus(
+      `Gagal memeriksa status hari ini: ${err.message || JSON.stringify(err)}`,
+      "error"
+    );
   }
 }
 
@@ -289,7 +299,11 @@ function evaluateGpsAgainstOffice(gpsData, emp) {
 function handleCheckGps() {
   bindElements();
 
-  if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+  if (
+    !window.isSecureContext &&
+    location.hostname !== "localhost" &&
+    location.hostname !== "127.0.0.1"
+  ) {
     setGpsStatus("Akses GPS membutuhkan koneksi HTTPS yang aman.", "error");
     return;
   }
@@ -385,6 +399,7 @@ function compressImageFile(file, maxWidth = 800, quality = 0.72) {
 }
 
 async function handleSelfieChange(event) {
+  bindElements();
   const file = event.target?.files?.[0];
   if (!file) {
     compressedSelfieBlob = null;
@@ -442,12 +457,14 @@ async function uploadSelfieToStorage(emp, type) {
 }
 
 function resetSelfieInputAfterSubmit() {
+  bindElements();
   compressedSelfieBlob = null;
   if (el.selfieInput) el.selfieInput.value = "";
   if (el.selfieMeta) el.selfieMeta.textContent = "";
 }
 
 async function handleClockIn() {
+  bindElements();
   const emp = getSelectedEmployee();
   if (!emp || !currentGps || !compressedSelfieBlob) {
     setGlobalStatus(
@@ -460,133 +477,4 @@ async function handleClockIn() {
   const nowIso = new Date().toISOString();
   const todayStr = getTodayDateString();
 
-  if (el.btnClockIn) el.btnClockIn.disabled = true;
-  if (el.btnClockOut) el.btnClockOut.disabled = true;
-  setGlobalStatus("Mengunggah selfie dan menyimpan Absen Masuk...", "info");
-
-  try {
-    const selfiePath = await uploadSelfieToStorage(emp, "in");
-
-    const payload = {
-      employee_id: emp.id,
-      employee_code: emp.employee_code || null,
-      employee_name: emp.full_name,
-      attendance_date: todayStr,
-      clock_in_at: nowIso,
-      clock_in_lat: currentGps.lat,
-      clock_in_lng: currentGps.lng,
-      clock_in_accuracy: currentGps.accuracy,
-      clock_in_distance_meters: currentGps.distance_meters,
-      clock_in_radius_status: currentGps.radius_status,
-      clock_in_selfie_path: selfiePath,
-    };
-
-    const { error: insertError } = await supabaseClient
-      .from("attendance_logs")
-      .insert([payload]);
-
-    if (insertError) {
-      throw new Error(`Gagal menyimpan log absen masuk: ${insertError.message}`);
-    }
-
-    resetSelfieInputAfterSubmit();
-    await loadTodayAttendance(emp);
-    setGlobalStatus(
-      `Absen Masuk berhasil dicatat untuk ${emp.full_name} (${selfiePath}).`,
-      "success"
-    );
-  } catch (err) {
-    console.error("handleClockIn error:", err);
-    setGlobalStatus(err.message, "error");
-  } finally {
-    updateActionButtons();
-  }
-}
-
-async function handleClockOut() {
-  const emp = getSelectedEmployee();
-  if (!emp || !currentGps || !compressedSelfieBlob) {
-    setGlobalStatus(
-      "Lengkapi pilihan karyawan, cek GPS, dan foto selfie sebelum Absen Pulang.",
-      "warning"
-    );
-    return;
-  }
-
-  const nowIso = new Date().toISOString();
-  const todayStr = getTodayDateString();
-
-  if (el.btnClockIn) el.btnClockIn.disabled = true;
-  if (el.btnClockOut) el.btnClockOut.disabled = true;
-  setGlobalStatus("Mengunggah selfie dan menyimpan Absen Pulang...", "info");
-
-  try {
-    const selfiePath = await uploadSelfieToStorage(emp, "out");
-
-    const updatePayload = {
-      clock_out_at: nowIso,
-      clock_out_lat: currentGps.lat,
-      clock_out_lng: currentGps.lng,
-      clock_out_accuracy: currentGps.accuracy,
-      clock_out_distance_meters: currentGps.distance_meters,
-      clock_out_radius_status: currentGps.radius_status,
-      clock_out_selfie_path: selfiePath,
-    };
-
-    const { error: updateError } = await supabaseClient
-      .from("attendance_logs")
-      .update(updatePayload)
-      .eq("employee_id", emp.id)
-      .eq("attendance_date", todayStr);
-
-    if (updateError) {
-      throw new Error(`Gagal menyimpan log absen pulang: ${updateError.message}`);
-    }
-
-    resetSelfieInputAfterSubmit();
-    await loadTodayAttendance(emp);
-    setGlobalStatus(
-      `Absen Pulang berhasil dicatat untuk ${emp.full_name} (${selfiePath}).`,
-      "success"
-    );
-  } catch (err) {
-    console.error("handleClockOut error:", err);
-    setGlobalStatus(err.message, "error");
-  } finally {
-    updateActionButtons();
-  }
-}
-
-function attachListenersOnce() {
-  if (listenersAttached) return;
-  listenersAttached = true;
-
-  el.employeeSelect?.addEventListener("change", onEmployeeChange);
-  el.btnCheckGps?.addEventListener("click", handleCheckGps);
-  el.selfieInput?.addEventListener("change", handleSelfieChange);
-  el.btnClockIn?.addEventListener("click", handleClockIn);
-  el.btnClockOut?.addEventListener("click", handleClockOut);
-}
-
-function initApp() {
-  bindElements();
-  attachListenersOnce();
-
-  if (!window.supabase || typeof window.supabase.createClient !== "function") {
-    setGlobalStatus(
-      "SDK Supabase tidak termuat. Pastikan script @supabase/supabase-js dimuat sebelum app.js.",
-      "error"
-    );
-    return;
-  }
-
-  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  updateActionButtons();
-  loadEmployees();
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initApp);
-} else {
-  initApp();
-}
+  if (el
