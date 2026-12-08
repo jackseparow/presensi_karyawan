@@ -1,5 +1,5 @@
-const SUPABASE_URL = "ISI_PROJECT_URL_SUPABASE_KAMU";
-const SUPABASE_ANON_KEY = "ISI_ANON_KEY_SUPABASE_KAMU";
+const SUPABASE_URL = "https://mnazsfktwborbbjvmpwu.supabase.co/rest/v1/";
+const SUPABASE_ANON_KEY = "sb_publishable_bzXyXcyOcJ2jGESFSXF0tg_EDb681iy";
 const BUCKET_NAME = "selfie-attendance";
 const STORAGE_KEY_LAST_EMP = "presensi_last_employee_id";
 
