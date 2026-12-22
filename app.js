@@ -3,7 +3,8 @@ const SUPABASE_ANON_KEY = "sb_publishable_bzXyXcyOcJ2jGESFSXF0tg_EDb681iy";
 const BUCKET_NAME = "selfie_attendance";
 const LAST_EMP_STORAGE_KEY = "presensi_last_employee_id_v1";
 const GPS_ACCURACY_WARN_METERS = 50;
-const OUT_OF_ZONE_MESSAGE = "Anda sedang berada di luar zona kerja";
+const OUT_OF_ZONE_MESSAGE =
+  "Anda di luar zona kerja, Anda tidak bisa melakukan presensi. Untuk bisa presensi, Anda harus berada di zona kerja";
 
 const DEFAULT_OFFICE = {
   office_name: "Cakra Sania Sejahtera",
