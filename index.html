@@ -82,13 +82,34 @@
       margin-top: 14px;
       margin-bottom: 6px;
     }
-    select, input[type="file"], button {
+    select, button {
       width: 100%;
       padding: 10px 12px;
       border-radius: 8px;
       border: 1px solid #cbd5e1;
       font-size: 15px;
       box-sizing: border-box;
+    }
+    .camera-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .camera-actions button {
+      margin-top: 0;
+      padding: 10px;
+      font-size: 13px;
+    }
+    video.camera-view {
+      margin-top: 10px;
+      width: 100%;
+      max-height: 280px;
+      object-fit: cover;
+      border-radius: 8px;
+      background: #0f172a;
+      display: none;
+      transform: scaleX(-1);
     }
     .action-grid {
       display: grid;
@@ -173,8 +194,15 @@
     <button type="button" id="checkGpsBtn" class="secondary">Cek Lokasi GPS (Radius 10 m)</button>
     <div id="gpsInfo" class="box" data-status-type="info">Lokasi belum dicek.</div>
 
-    <label for="selfieInput">Foto Selfie</label>
-    <input type="file" id="selfieInput" accept="image/*" capture="user" />
+    <label for="btnOpenCamera">Ambil Foto Selfie</label>
+    <div class="camera-actions">
+      <button type="button" id="btnOpenCamera" class="secondary">Buka Kamera</button>
+      <button type="button" id="btnCapturePhoto" class="secondary" disabled>Ambil Foto Selfie</button>
+      <button type="button" id="btnCloseCamera" class="btn-refresh" disabled>Tutup</button>
+    </div>
+
+    <video id="cameraVideo" class="camera-view" autoplay playsinline muted></video>
+    <canvas id="cameraCanvas" style="display:none;"></canvas>
     <div id="selfieMeta" class="box" style="margin-top:8px;"></div>
     <img id="selfiePreview" class="preview" alt="Pratinjau selfie" />
 
