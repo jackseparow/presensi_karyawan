@@ -3,8 +3,9 @@ const SUPABASE_ANON_KEY = "sb_publishable_bzXyXcyOcJ2jGESFSXF0tg_EDb681iy";
 const BUCKET_NAME = "selfie_attendance";
 const LAST_EMP_STORAGE_KEY = "presensi_last_employee_id_v1";
 const GPS_ACCURACY_WARN_METERS = 50;
+const OPEN_SHIFT_MAX_HOURS = 16;
 const OUT_OF_ZONE_MESSAGE =
-  "Anda sedang berada di luar zona kerja. Untuk bisa melakukan presensi datang atau presensi pulang, Anda harus berada di zona kerja";
+  "Anda di luar zona kerja, Anda tidak bisa melakukan presensi. Untuk bisa presensi, Anda harus berada di zona kerja";
 
 const DEFAULT_OFFICE = {
   office_name: "Cakra Sania Sejahtera",
@@ -19,6 +20,7 @@ let currentGps = null;
 let compressedSelfieBlob = null;
 let compressedSelfiePreviewUrl = null;
 let todayAttendanceRow = null;
+let isOpenShiftFromYesterday = false;
 let cameraStream = null;
 let listenersAttached = false;
 let isSubmitting = false;
@@ -95,12 +97,17 @@ function setGpsStatus(message, type = "info") {
   setBoxStatus(el.gpsStatusBox, message, type);
 }
 
-function getTodayDateString() {
+function getOffsetDateString(daysOffset = 0) {
   const now = new Date();
+  now.setDate(now.getDate() + daysOffset);
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function getTodayDateString() {
+  return getOffsetDateString(0);
 }
 
 function formatTimeIndonesian(isoOrDateString) {
@@ -345,6 +352,7 @@ async function onEmployeeChange() {
   bindElements();
   const emp = getSelectedEmployee();
   todayAttendanceRow = null;
+  isOpenShiftFromYesterday = false;
 
   if (!emp) {
     if (el.employeeInfo) el.employeeInfo.textContent = "";
@@ -367,29 +375,61 @@ async function onEmployeeChange() {
 async function loadTodayAttendance(emp) {
   if (!supabaseClient) return;
   const todayStr = getTodayDateString();
+  const yesterdayStr = getOffsetDateString(-1);
   setTodayStatus(`Memeriksa status presensi tanggal ${todayStr}...`, "info");
 
   try {
-    const { data, error } = await supabaseClient
+    const { data: todayRow, error: todayErr } = await supabaseClient
       .from("attendance_logs")
       .select("*")
       .eq("employee_id", emp.id)
       .eq("work_date", todayStr)
       .maybeSingle();
 
-    if (error) throw error;
-    todayAttendanceRow = data || null;
+    if (todayErr) throw todayErr;
+
+    let activeRow = todayRow || null;
+    let openFromYesterday = false;
+
+    if (!activeRow) {
+      const { data: prevRows, error: prevErr } = await supabaseClient
+        .from("attendance_logs")
+        .select("*")
+        .eq("employee_id", emp.id)
+        .eq("work_date", yesterdayStr)
+        .not("clock_in_at", "is", null)
+        .is("clock_out_at", null)
+        .order("clock_in_at", { ascending: false })
+        .limit(1);
+
+      if (prevErr) throw prevErr;
+
+      const candidate = prevRows?.[0] || null;
+      if (candidate?.clock_in_at) {
+        const elapsedHours = (Date.now() - new Date(candidate.clock_in_at).getTime()) / (1000 * 60 * 60);
+        if (elapsedHours >= 0 && elapsedHours <= OPEN_SHIFT_MAX_HOURS) {
+          activeRow = candidate;
+          openFromYesterday = true;
+        }
+      }
+    }
+
+    todayAttendanceRow = activeRow;
+    isOpenShiftFromYesterday = openFromYesterday;
 
     if (!todayAttendanceRow) {
       setTodayStatus(`Tanggal ${todayStr}: Belum ada Presensi Kehadiran untuk ${emp.full_name}.`, "info");
     } else if (todayAttendanceRow.clock_in_at && !todayAttendanceRow.clock_out_at) {
+      const shiftLabel = isOpenShiftFromYesterday
+        ? `Shift lintas hari (mulai ${todayAttendanceRow.shift_date || todayAttendanceRow.work_date})`
+        : `Tanggal ${todayStr}`;
       setTodayStatus(
-        `Tanggal ${todayStr}: Sudah hadir pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.status_in || "-"}). Belum Presensi Pulang.`,
+        `${shiftLabel}: Sudah hadir pukul ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.status_in || "-"}). Silakan lakukan Presensi Pulang.`,
         "success"
       );
     } else {
       setTodayStatus(
-        `Tanggal ${todayStr}: Lengkap — Hadir ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.status_in || "-"}) | Pulang ${formatTimeIndonesian(todayAttendanceRow.clock_out_at)} (${todayAttendanceRow.status_out || "-"}).`,
+        `Tanggal ${todayAttendanceRow.shift_date || todayStr}: Lengkap — Hadir ${formatTimeIndonesian(todayAttendanceRow.clock_in_at)} (${todayAttendanceRow.status_in || "-"}) | Pulang ${formatTimeIndonesian(todayAttendanceRow.clock_out_at)} (${todayAttendanceRow.status_out || "-"}).`,
         "success"
       );
     }
@@ -482,11 +522,10 @@ async function handleRefreshGpsAndPhoto() {
   }
 }
 
-async function uploadSelfieToStorage(emp, type) {
-  const todayStr = getTodayDateString();
+async function uploadSelfieToStorage(emp, type, anchorDate = getTodayDateString()) {
   const codePart = (emp.employee_code || String(emp.id)).replace(/[^a-zA-Z0-9_-]/g, "_");
   const fileName = type === "in" ? "in.jpg" : "out.jpg";
-  const storagePath = `${todayStr}/${codePart}/${fileName}`;
+  const storagePath = `${anchorDate}/${codePart}/${fileName}`;
 
   const { error: uploadError } = await supabaseClient.storage
     .from(BUCKET_NAME)
@@ -494,6 +533,13 @@ async function uploadSelfieToStorage(emp, type) {
 
   if (uploadError) throw new Error(`Upload ke bucket "${BUCKET_NAME}" gagal: ${uploadError.message}`);
   return storagePath;
+}
+
+function formatDbError(err, fallbackAction) {
+  if (err?.code === "23505") {
+    return "Shift terbuka masih berjalan atau presensi untuk tanggal shift ini sudah tercatat.";
+  }
+  return `Gagal ${fallbackAction}: ${err?.message || JSON.stringify(err)}`;
 }
 
 async function handleClockIn() {
@@ -521,12 +567,14 @@ async function handleClockIn() {
 
   try {
     setGlobalStatus("Mengunggah foto selfie kehadiran...", "info");
-    const selfiePath = await uploadSelfieToStorage(emp, "in");
+    const selfiePath = await uploadSelfieToStorage(emp, "in", todayStr);
 
     setGlobalStatus("Menyimpan presensi kehadiran...", "info");
     const payload = {
       employee_id: emp.id,
       work_date: todayStr,
+      shift_date: todayStr,
+      is_cross_day: false,
       clock_in_at: nowIso,
       status_in: currentGps.radius_status,
       clock_in_lat: currentGps.lat,
@@ -540,12 +588,13 @@ async function handleClockIn() {
     if (error) throw error;
 
     todayAttendanceRow = data;
+    isOpenShiftFromYesterday = false;
     resetSelfieState();
     await loadTodayAttendance(emp);
     setGlobalStatus(`Presensi kehadiran berhasil dicatat pukul ${formatTimeIndonesian(nowIso)}.`, "success");
   } catch (err) {
     console.error("handleClockIn error:", err);
-    setGlobalStatus(`Gagal presensi kehadiran: ${err.message || JSON.stringify(err)}`, "error");
+    setGlobalStatus(formatDbError(err, "presensi kehadiran"), "error");
   } finally {
     isSubmitting = false;
     updateActionButtons();
@@ -566,20 +615,25 @@ async function handleClockOut() {
     return;
   }
   if (!todayAttendanceRow?.id || !todayAttendanceRow?.clock_in_at) {
-    setGlobalStatus("Belum ada catatan Presensi Kehadiran hari ini.", "warning");
+    setGlobalStatus("Belum ada catatan Presensi Kehadiran untuk shift ini.", "warning");
     return;
   }
 
   isSubmitting = true;
   updateActionButtons();
   const nowIso = new Date().toISOString();
+  const todayStr = getTodayDateString();
+  const shiftAnchorDate = todayAttendanceRow.shift_date || todayAttendanceRow.work_date || todayStr;
+  const isCrossDay = shiftAnchorDate !== todayStr;
 
   try {
     setGlobalStatus("Mengunggah foto selfie pulang...", "info");
-    const selfiePath = await uploadSelfieToStorage(emp, "out");
+    const selfiePath = await uploadSelfieToStorage(emp, "out", shiftAnchorDate);
 
     setGlobalStatus("Menyimpan presensi pulang...", "info");
     const payload = {
+      shift_date: shiftAnchorDate,
+      is_cross_day: isCrossDay,
       clock_out_at: nowIso,
       status_out: currentGps.radius_status,
       clock_out_lat: currentGps.lat,
@@ -598,12 +652,13 @@ async function handleClockOut() {
     if (error) throw error;
 
     todayAttendanceRow = data;
+    isOpenShiftFromYesterday = false;
     resetSelfieState();
     await loadTodayAttendance(emp);
     setGlobalStatus(`Presensi pulang berhasil dicatat pukul ${formatTimeIndonesian(nowIso)}.`, "success");
   } catch (err) {
     console.error("handleClockOut error:", err);
-    setGlobalStatus(`Gagal presensi pulang: ${err.message || JSON.stringify(err)}`, "error");
+    setGlobalStatus(formatDbError(err, "presensi pulang"), "error");
   } finally {
     isSubmitting = false;
     updateActionButtons();
