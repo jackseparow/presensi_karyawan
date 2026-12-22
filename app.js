@@ -3,6 +3,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_bzXyXcyOcJ2jGESFSXF0tg_EDb681iy";
 const BUCKET_NAME = "selfie_attendance";
 const LAST_EMP_STORAGE_KEY = "presensi_last_employee_id_v1";
 const GPS_ACCURACY_WARN_METERS = 50;
+const OUT_OF_ZONE_MESSAGE = "Anda sedang berada di luar zona kerja";
 
 const DEFAULT_OFFICE = {
   office_name: "Cakra Sania Sejahtera",
@@ -140,6 +141,12 @@ function getOfficeConfigForEmployee(emp) {
   };
 }
 
+function isWithinOfficeRadius(gpsData = currentGps, emp = getSelectedEmployee()) {
+  if (!gpsData) return false;
+  const office = getOfficeConfigForEmployee(emp);
+  return Number(gpsData.distance_meters) <= office.radius_meters && gpsData.radius_status === "valid";
+}
+
 function getNextAttendanceAction() {
   const alreadyClockedIn = Boolean(todayAttendanceRow?.clock_in_at);
   const alreadyClockedOut = Boolean(todayAttendanceRow?.clock_out_at);
@@ -153,16 +160,17 @@ function updateActionButtons() {
   const emp = getSelectedEmployee();
   const hasEmp = Boolean(emp);
   const hasGps = Boolean(currentGps);
+  const inZone = hasGps && isWithinOfficeRadius(currentGps, emp);
   const hasSelfie = Boolean(compressedSelfieBlob);
   const nextAction = getNextAttendanceAction();
   const locked = isSubmitting || isRefreshing;
 
   if (el.btnClockIn) {
-    el.btnClockIn.disabled = locked || !(hasEmp && hasGps && hasSelfie && nextAction === "clock_in");
+    el.btnClockIn.disabled = locked || !(hasEmp && hasGps && inZone && hasSelfie && nextAction === "clock_in");
     el.btnClockIn.textContent = nextAction === "clock_in" ? "Presensi Kehadiran" : "Sudah Hadir";
   }
   if (el.btnClockOut) {
-    el.btnClockOut.disabled = locked || !(hasEmp && hasGps && hasSelfie && nextAction === "clock_out");
+    el.btnClockOut.disabled = locked || !(hasEmp && hasGps && inZone && hasSelfie && nextAction === "clock_out");
     el.btnClockOut.textContent = nextAction === "completed" ? "Sudah Pulang" : "Presensi Pulang";
   }
   if (el.btnCheckGps) el.btnCheckGps.disabled = locked;
@@ -409,6 +417,10 @@ function evaluateGpsAgainstOffice(gpsData, emp) {
     `GPS: ${gpsData.lat.toFixed(6)}, ${gpsData.lng.toFixed(6)} (±${Math.round(gpsData.accuracy)}m) • Jarak: ${currentGps.distance_meters}m (batas ${office.radius_meters}m) • ${statusText}${accNote}`,
     !isWithin || poorAccuracy ? "warning" : "success"
   );
+
+  if (!isWithin) {
+    setGlobalStatus(OUT_OF_ZONE_MESSAGE, "error");
+  }
 }
 
 function handleCheckGps() {
@@ -491,6 +503,11 @@ async function handleClockIn() {
     setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan ambil foto selfie terlebih dahulu.", "warning");
     return;
   }
+  if (!isWithinOfficeRadius(currentGps, emp)) {
+    setGlobalStatus(OUT_OF_ZONE_MESSAGE, "error");
+    updateActionButtons();
+    return;
+  }
   if (todayAttendanceRow?.clock_in_at) {
     setGlobalStatus("Presensi kehadiran hari ini sudah tercatat.", "warning");
     return;
@@ -540,6 +557,11 @@ async function handleClockOut() {
   const emp = getSelectedEmployee();
   if (!emp || !currentGps || !compressedSelfieBlob) {
     setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan ambil foto selfie terlebih dahulu.", "warning");
+    return;
+  }
+  if (!isWithinOfficeRadius(currentGps, emp)) {
+    setGlobalStatus(OUT_OF_ZONE_MESSAGE, "error");
+    updateActionButtons();
     return;
   }
   if (!todayAttendanceRow?.id || !todayAttendanceRow?.clock_in_at) {
