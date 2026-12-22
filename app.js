@@ -17,6 +17,7 @@ let currentGps = null;
 let compressedSelfieBlob = null;
 let compressedSelfiePreviewUrl = null;
 let todayAttendanceRow = null;
+let cameraStream = null;
 let listenersAttached = false;
 let isSubmitting = false;
 let isRefreshing = false;
@@ -36,7 +37,11 @@ const el = {
   btnCheckGps: null,
   btnRefresh: null,
   gpsStatusBox: null,
-  selfieInput: null,
+  btnOpenCamera: null,
+  btnCapturePhoto: null,
+  btnCloseCamera: null,
+  cameraVideo: null,
+  cameraCanvas: null,
   selfiePreview: null,
   selfieMeta: null,
   btnClockIn: null,
@@ -51,7 +56,11 @@ function bindElements() {
   el.btnCheckGps = resolveElement(["checkGpsBtn", "btnCheckGps", "btnGps", "cekGpsBtn"]);
   el.btnRefresh = resolveElement(["refreshBtn", "btnRefresh", "btnResetGpsFoto"]);
   el.gpsStatusBox = resolveElement(["gpsInfo", "gpsStatusBox", "gps_status", "gpsStatus", "statusGps"]);
-  el.selfieInput = resolveElement(["selfieInput", "selfie_input", "cameraInput", "fotoInput"]);
+  el.btnOpenCamera = resolveElement(["btnOpenCamera", "openCameraBtn"]);
+  el.btnCapturePhoto = resolveElement(["btnCapturePhoto", "capturePhotoBtn"]);
+  el.btnCloseCamera = resolveElement(["btnCloseCamera", "closeCameraBtn"]);
+  el.cameraVideo = resolveElement(["cameraVideo", "videoCamera"]);
+  el.cameraCanvas = resolveElement(["cameraCanvas", "canvasCamera"]);
   el.selfiePreview = resolveElement(["selfiePreview", "selfie_preview", "previewFoto"]);
   el.selfieMeta = resolveElement(["selfieMeta", "selfie_meta", "fotoMeta"]);
   el.btnClockIn = resolveElement(["btnClockIn", "clockInBtn", "btnMasuk", "absenMasukBtn"]);
@@ -157,14 +166,118 @@ function updateActionButtons() {
     el.btnClockOut.textContent = nextAction === "completed" ? "Sudah Pulang" : "Presensi Pulang";
   }
   if (el.btnCheckGps) el.btnCheckGps.disabled = locked;
-  if (el.btnRefresh) el.btnRefresh.disabled = isSubmitting || isRefreshing;
+  if (el.btnRefresh) el.btnRefresh.disabled = locked;
+  if (el.btnOpenCamera) el.btnOpenCamera.disabled = locked;
+}
+
+function closeSelfieCamera() {
+  bindElements();
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((track) => track.stop());
+    cameraStream = null;
+  }
+  if (el.cameraVideo) {
+    el.cameraVideo.pause();
+    el.cameraVideo.srcObject = null;
+    el.cameraVideo.style.display = "none";
+  }
+  if (el.btnCapturePhoto) el.btnCapturePhoto.disabled = true;
+  if (el.btnCloseCamera) el.btnCloseCamera.disabled = true;
+}
+
+async function openSelfieCamera() {
+  bindElements();
+  if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+    setGlobalStatus("Akses kamera membutuhkan koneksi HTTPS yang aman.", "error");
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setGlobalStatus("Browser tidak mendukung akses kamera langsung.", "error");
+    return;
+  }
+
+  try {
+    closeSelfieCamera();
+    setGlobalStatus("Meminta izin kamera depan...", "info");
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+
+    if (el.cameraVideo) {
+      el.cameraVideo.srcObject = cameraStream;
+      el.cameraVideo.style.display = "block";
+      await el.cameraVideo.play();
+    }
+    if (el.btnCapturePhoto) el.btnCapturePhoto.disabled = false;
+    if (el.btnCloseCamera) el.btnCloseCamera.disabled = false;
+    setGlobalStatus("Kamera aktif. Arahkan wajah lalu tekan Ambil Foto Selfie.", "info");
+  } catch (err) {
+    const msg =
+      err.name === "NotAllowedError"
+        ? "Izin kamera ditolak. Aktifkan izin kamera di pengaturan browser."
+        : err.name === "NotFoundError"
+        ? "Kamera depan tidak ditemukan pada perangkat."
+        : `Gagal membuka kamera: ${err.message}`;
+    setGlobalStatus(msg, "error");
+  }
+}
+
+function captureSelfieFromCamera() {
+  bindElements();
+  if (!cameraStream || !el.cameraVideo || !el.cameraCanvas) {
+    setGlobalStatus("Kamera belum aktif.", "warning");
+    return;
+  }
+
+  const vw = el.cameraVideo.videoWidth || 640;
+  const vh = el.cameraVideo.videoHeight || 480;
+  const maxWidth = 800;
+  const width = vw > maxWidth ? maxWidth : vw;
+  const height = Math.round((vh * width) / vw);
+
+  const canvas = el.cameraCanvas;
+  canvas.width = width;
+  canvas.height = height;
+
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(el.cameraVideo, 0, 0, width, height);
+
+  canvas.toBlob(
+    (blob) => {
+      if (!blob) {
+        setGlobalStatus("Gagal mengambil foto selfie dari kamera.", "error");
+        return;
+      }
+      compressedSelfieBlob = blob;
+      if (compressedSelfiePreviewUrl) URL.revokeObjectURL(compressedSelfiePreviewUrl);
+      compressedSelfiePreviewUrl = URL.createObjectURL(blob);
+
+      if (el.selfiePreview) {
+        el.selfiePreview.src = compressedSelfiePreviewUrl;
+        el.selfiePreview.style.display = "block";
+        el.selfiePreview.style.transform = "scaleX(-1)";
+      }
+      if (el.selfieMeta) {
+        setBoxStatus(el.selfieMeta, `Foto selfie tersimpan (${(blob.size / 1024).toFixed(1)} KB, JPEG).`, "success");
+      }
+      closeSelfieCamera();
+      updateActionButtons();
+      setGlobalStatus("Foto selfie berhasil diambil. Siap presensi.", "success");
+    },
+    "image/jpeg",
+    0.72
+  );
 }
 
 function resetSelfieState() {
   bindElements();
+  closeSelfieCamera();
   compressedSelfieBlob = null;
-  if (el.selfieInput) el.selfieInput.value = "";
-  if (el.selfieMeta) el.selfieMeta.textContent = "";
+  if (el.selfieMeta) {
+    el.selfieMeta.textContent = "";
+    delete el.selfieMeta.dataset.statusType;
+  }
   if (el.selfiePreview) {
     el.selfiePreview.removeAttribute("src");
     el.selfiePreview.style.display = "none";
@@ -341,62 +454,6 @@ function handleCheckGps() {
   );
 }
 
-function compressImageFile(file, maxWidth = 800, quality = 0.72) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const reader = new FileReader();
-    reader.onload = (e) => { img.src = e.target.result; };
-    reader.onerror = () => reject(new Error("Gagal membaca file foto selfie."));
-    img.onload = () => {
-      let width = img.width;
-      let height = img.height;
-      if (width > maxWidth) {
-        height = Math.round((height * maxWidth) / width);
-        width = maxWidth;
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
-      canvas.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error("Gagal mengompresi foto selfie."))),
-        "image/jpeg",
-        quality
-      );
-    };
-    img.onerror = () => reject(new Error("Format gambar tidak valid."));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function handleSelfieChange(event) {
-  bindElements();
-  const file = event.target?.files?.[0];
-  if (!file) {
-    resetSelfieState();
-    updateActionButtons();
-    return;
-  }
-  try {
-    setGlobalStatus("Mengompresi foto selfie...", "info");
-    const blob = await compressImageFile(file, 800, 0.72);
-    compressedSelfieBlob = blob;
-    if (compressedSelfiePreviewUrl) URL.revokeObjectURL(compressedSelfiePreviewUrl);
-    compressedSelfiePreviewUrl = URL.createObjectURL(blob);
-    if (el.selfiePreview) {
-      el.selfiePreview.src = compressedSelfiePreviewUrl;
-      el.selfiePreview.style.display = "block";
-    }
-    if (el.selfieMeta) el.selfieMeta.textContent = `Foto siap diunggah (${(blob.size / 1024).toFixed(1)} KB, JPEG)`;
-    setGlobalStatus("Foto selfie siap.", "success");
-  } catch (err) {
-    resetSelfieState();
-    setGlobalStatus(err.message, "error");
-  } finally {
-    updateActionButtons();
-  }
-}
-
 async function handleRefreshGpsAndPhoto() {
   if (isSubmitting || isRefreshing) return;
   isRefreshing = true;
@@ -405,7 +462,7 @@ async function handleRefreshGpsAndPhoto() {
     resetGpsState("GPS direset. Mengambil ulang data & status...");
     resetSelfieState();
     await loadEmployees(true);
-    setGlobalStatus("GPS dan foto telah di-refresh. Silakan cek GPS dan ambil foto baru.", "info");
+    setGlobalStatus("GPS dan foto telah di-refresh. Silakan cek GPS dan ambil foto selfie baru.", "info");
   } finally {
     isRefreshing = false;
     updateActionButtons();
@@ -431,7 +488,7 @@ async function handleClockIn() {
   bindElements();
   const emp = getSelectedEmployee();
   if (!emp || !currentGps || !compressedSelfieBlob) {
-    setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan foto selfie terlebih dahulu.", "warning");
+    setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan ambil foto selfie terlebih dahulu.", "warning");
     return;
   }
   if (todayAttendanceRow?.clock_in_at) {
@@ -482,7 +539,7 @@ async function handleClockOut() {
   bindElements();
   const emp = getSelectedEmployee();
   if (!emp || !currentGps || !compressedSelfieBlob) {
-    setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan foto selfie terlebih dahulu.", "warning");
+    setGlobalStatus("Lengkapi pilihan karyawan, cek GPS, dan ambil foto selfie terlebih dahulu.", "warning");
     return;
   }
   if (!todayAttendanceRow?.id || !todayAttendanceRow?.clock_in_at) {
@@ -536,9 +593,12 @@ function attachListeners() {
   el.employeeSelect?.addEventListener("change", onEmployeeChange);
   el.btnCheckGps?.addEventListener("click", handleCheckGps);
   el.btnRefresh?.addEventListener("click", handleRefreshGpsAndPhoto);
-  el.selfieInput?.addEventListener("change", handleSelfieChange);
+  el.btnOpenCamera?.addEventListener("click", openSelfieCamera);
+  el.btnCapturePhoto?.addEventListener("click", captureSelfieFromCamera);
+  el.btnCloseCamera?.addEventListener("click", closeSelfieCamera);
   el.btnClockIn?.addEventListener("click", handleClockIn);
   el.btnClockOut?.addEventListener("click", handleClockOut);
+  window.addEventListener("pagehide", closeSelfieCamera);
   listenersAttached = true;
 }
 
